@@ -1,10 +1,16 @@
 # VeniceBar
 
-See Venice DIEM balance, observed consumption and the next reset in your Mac menu bar.
+**Check DIEM between calls.** Follow your Venice balance, net consumption and next reset without leaving the Mac menu bar.
+
+[**View the Mac walkthrough →**](https://cmadd21mm.github.io/venicebar/) · [All tools](https://cmadd21mm.github.io/)
 
 **macOS 14+** · SwiftUI · Includes an offline sample mode
 
-<img src="preview.png" width="394" alt="VeniceBar menu bar panel with sample data">
+![VeniceBar walkthrough with sample data](demo.gif)
+
+**Try this** — Choose **Try sample**. Connecting with a dedicated Venice inference key starts a new baseline. Other activity and credits can change net usage.
+
+[View a still screenshot](preview.png)
 
 ## Build and launch
 
@@ -30,6 +36,12 @@ For example, connecting at 10 DIEM and later seeing 7.36 DIEM shows 2.64 DIEM us
 ### Key handling
 
 The app holds the key in memory during the session. It uses an ephemeral HTTPS session and rejects redirects. Disconnect or quit to clear the connection. A failed refresh flags an older reading with an exclamation mark and discards expired readings on failure. The app sends no inference requests and cannot change spending limits.
+
+## Related tools
+
+[MenuMeter](https://github.com/cmadd21mm/menumeter) · [AntScope](https://github.com/cmadd21mm/antscope)
+
+If VeniceBar helped you, consider starring this repository so others can find it.
 
 ## Contributing
 
