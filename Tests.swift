@@ -16,6 +16,12 @@ import Foundation
     precondition(first.countdown(now) == "00:30:00" && second.change == 3 && fresh.change == 0)
     precondition(
       (try? load(-1, 2)) == nil && (try? load(3, 1)) == nil && (try? load(1, 2, nil, false)) == nil)
+    let credit = try load(11, 2, second)
+    precondition(credit.changeLabel == "1.0000 higher" && second.changeLabel == "3.0000 lower")
+    precondition(fresh.changeLabel == "Unchanged")
+    precondition(first.expired(at: first.reset))
+    precondition(first.countdown(first.reset.addingTimeInterval(-0.2)) == "00:00:01")
+    precondition(first.countdown(first.reset) == "Refresh due")
     print("Balance deltas, reset boundaries, denied access and invalid readings passed.")
   }
 }

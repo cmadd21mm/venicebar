@@ -16,6 +16,17 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
   @Published var loading = false
   @Published var demo = false
   private var key = ""
+  private var resetTask: Task<Void, Never>?
+  private func expireReading(_ reading: Summary) {
+    resetTask?.cancel()
+    resetTask = Task { [weak self] in
+      let delay = max(0, reading.reset.timeIntervalSinceNow)
+      do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+      guard let self, self.summary?.reset == reading.reset else { return }
+      self.summary = nil
+      self.refresh()
+    }
+  }
   private var generation = 0
   var connected: Bool { !key.isEmpty }
   init() {
@@ -24,6 +35,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
   }
   func disconnect() {
+    resetTask?.cancel()
     generation += 1
     key = ""
     summary = nil
@@ -74,12 +86,13 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let result = try reading(data, at: Date(), previous: summary)
         guard id == generation else { return }
         summary = result
+        expireReading(result)
         updated = Date()
         message = "Updated " + Date().formatted(date: .abbreviated, time: .shortened)
       } catch {
         guard id == generation else { return }
         message = "Refresh failed. Check key, permissions and network."
-        if let last = summary, last.reset < Date() { summary = nil }
+        if let last = summary, last.expired(at: Date()) { summary = nil }
         if let updated, summary != nil {
           message += " Last reading " + updated.formatted(date: .abbreviated, time: .shortened)
         }
@@ -105,8 +118,9 @@ struct Panel: View {
             .system(size: 38, weight: .semibold, design: .rounded)
           ).monospacedDigit()
           Divider()
+          LabeledContent("First balance", value: String(format: "%.4f", value.baseline))
           LabeledContent(
-            "Net used since first reading", value: String(format: "%.4f", value.change))
+            "Since first reading", value: value.changeLabel)
           TimelineView(.periodic(from: .now, by: 1)) { context in
             LabeledContent("Next reset", value: value.countdown(context.date)).monospacedDigit()
           }

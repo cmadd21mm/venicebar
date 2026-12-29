@@ -5,10 +5,17 @@ struct Summary {
   let reset: Date
   let baseline: Double
   var change: Double { baseline - balance }
+  var changeLabel: String {
+    if change == 0 { return "Unchanged" }
+    return String(format: "%.4f %@", abs(change), change > 0 ? "lower" : "higher")
+  }
+  func expired(at date: Date) -> Bool { date >= reset }
   var label: String { String(format: "%.2f D", balance) }
-  static let example = Summary(balance: 7.36, reset: Date().addingTimeInterval(15420), baseline: 10)
+  static var example: Summary {
+    Summary(balance: 7.36, reset: Date().addingTimeInterval(15420), baseline: 10)
+  }
   func countdown(_ date: Date) -> String {
-    let seconds = Int(reset.timeIntervalSince(date))
+    let seconds = Int(ceil(reset.timeIntervalSince(date)))
     if seconds <= 0 { return "Refresh due" }
     return String(format: "%02d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60)
   }
@@ -34,6 +41,6 @@ func reading(_ data: Data, at now: Date, previous: Summary?) throws -> Summary {
       ?? ISO8601DateFormatter().date(from: payload.nextEpochBegins), reset > now, amount.isFinite,
     amount >= 0
   else { throw ReadingError.invalid }
-  return Summary(
-    balance: amount, reset: reset, baseline: previous?.reset == reset ? previous!.baseline : amount)
+  let baseline = previous.flatMap { $0.reset == reset ? $0.baseline : nil } ?? amount
+  return Summary(balance: amount, reset: reset, baseline: baseline)
 }
