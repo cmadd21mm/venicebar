@@ -1,6 +1,36 @@
 import AppKit
+import Charts
+import Security
+import ServiceManagement
 import SwiftUI
 import UserNotifications
+
+enum KeyStore {
+  static var query: [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "io.github.cmadd21mm.venicebar",
+      kSecAttrAccount as String: "venice-inference",
+    ]
+  }
+  static func save(_ key: String) -> Bool {
+    var item = query
+    item[kSecValueData as String] = Data(key.utf8)
+    item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+  }
+  static func retrieve() -> String? {
+    var q = query
+    q[kSecReturnData as String] = true
+    q[kSecMatchLimit as String] = kSecMatchLimitOne
+    var result: CFTypeRef?
+    guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
+      let data = result as? Data
+    else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+  static func forget() -> Bool { SecItemDelete(query as CFDictionary) == errSecSuccess }
+}
 
 final class NoRedirect: NSObject, URLSessionTaskDelegate {
   func urlSession(
@@ -11,6 +41,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 @MainActor final class Monitor: ObservableObject {
+  @Published var history = History()
   @Published var summary: Summary?
   @Published var updated: Date?
   @Published var message = "Enter a key or explore a sample."
@@ -78,6 +109,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
   }
   func disconnect() {
     resetTask?.cancel()
+    history = History()
     generation += 1
     alert = nil
     alertStatus = ""
@@ -94,7 +126,15 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
   func sample() {
     disconnect()
     demo = true
-    summary = .example
+    let example = Summary.example
+    summary = example
+    let now = Date()
+    for (i, value) in [10.0, 9.5, 9.4, 8.66, 8.4, 8.02, 7.36].enumerated() {
+      history.record(
+        Summary(balance: value, reset: example.reset, baseline: 10),
+        at: now.addingTimeInterval(Double(i - 6) * 180))
+    }
+
     message = "Sample data · No network requests"
   }
   func connect(_ value: String) {
@@ -133,6 +173,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let result = try reading(data, at: Date(), previous: summary)
         guard id == generation else { return }
         summary = result
+        history.record(result, at: Date())
         lastGood = result
         stale = false
         if alert?.crossed(result, at: Date()) == true { notify() }
@@ -221,8 +262,19 @@ struct Panel: View {
   @ObservedObject var monitor: Monitor
   @State private var key = ""
   @State private var threshold = "2"
+  @State private var remember = false
+  @State private var deleting = false
+  @State private var settingsMessage = ""
+  @AppStorage("compact") private var compact = false
 
   var body: some View {
+    ViewThatFits(in: .vertical) {
+      content
+      ScrollView { content }
+    }.frame(width: 360).frame(maxHeight: max(300, (NSScreen.main?.visibleFrame.height ?? 910) - 90))
+      .background(night)
+  }
+  private var content: some View {
     VStack(alignment: .leading, spacing: 0) {
       ZStack(alignment: .topLeading) {
         Lagoon()
@@ -277,6 +329,22 @@ struct Panel: View {
             Spacer()
             Text(value.changeLabel).monospacedDigit()
           }
+          if monitor.history.points.count > 1 {
+            VStack(alignment: .leading, spacing: 6) {
+              Text("Session · up to seven days").font(.caption.bold())
+              Chart(monitor.history.points, id: \.time) { p in
+                LineMark(
+                  x: .value("Time", p.time), y: .value("DIEM", p.amount),
+                  series: .value("Reset", p.reset)
+                ).foregroundStyle(peach)
+              }.chartYScale(domain: .automatic(includesZero: false)).frame(height: 76)
+              if !monitor.stale, let time = monitor.history.depletion {
+                Text(
+                  "At this pace · empty around " + time.formatted(date: .omitted, time: .shortened)
+                ).foregroundStyle(peach).font(.caption)
+              }
+            }
+          }
           Text("Includes other activity and credits. The baseline resets each epoch or reconnect.")
             .font(.caption).foregroundStyle(Color.white.opacity(0.76))
         }
@@ -307,9 +375,28 @@ struct Panel: View {
         if !monitor.connected && !monitor.demo {
           Text("Venice DIEM").font(.title2.bold())
           Text(
-            "Use a dedicated Venice inference key with access to rate limits. The key stays in memory for this session."
+            "Use a dedicated Venice inference key with access to rate limits. Saving in the login Keychain is optional."
           ).fixedSize(horizontal: false, vertical: true)
           SecureField("API key", text: $key)
+          Toggle("Save this key in Keychain", isOn: $remember)
+          HStack {
+            Button("Use saved key") {
+              guard let saved = KeyStore.retrieve(), !saved.isEmpty else {
+                settingsMessage = "Saved key unavailable."
+                return
+              }
+              key = ""
+              settingsMessage = ""
+              monitor.connect(saved)
+            }
+            Button("Forget saved key") { deleting = true }.confirmationDialog(
+              "Remove the saved Venice key?", isPresented: $deleting
+            ) {
+              Button("Remove", role: .destructive) {
+                settingsMessage = KeyStore.forget() ? "Removed." : "Could not remove a saved key."
+              }
+            }
+          }
           HStack {
             Button("Try sample") {
               key = ""
@@ -317,11 +404,39 @@ struct Panel: View {
             }
             Spacer()
             Button("Connect") {
+              settingsMessage = ""
+              if remember {
+                settingsMessage =
+                  KeyStore.save(key.trimmingCharacters(in: .whitespacesAndNewlines))
+                  ? "Saved in Keychain."
+                  : "Key not saved. Forget an existing key before replacing it."
+                remember = false
+              }
               monitor.connect(key)
               key = ""
             }.buttonStyle(.borderedProminent).disabled(
               key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           }
+        }
+        if !monitor.demo {
+          DisclosureGroup("Preferences") {
+            Toggle("Show only the menu bar icon", isOn: $compact)
+            Button("Toggle launch at login") {
+              do {
+                let service = SMAppService.mainApp
+                if service.status == .enabled {
+                  try service.unregister()
+                  settingsMessage = "Launch at login off."
+                } else {
+                  try service.register()
+                  settingsMessage =
+                    service.status == .enabled
+                    ? "Launch at login on." : "Check Login Items in System Settings."
+                }
+              } catch { settingsMessage = "Move VeniceBar to Applications and check Login Items." }
+            }
+          }
+          if !settingsMessage.isEmpty { Text(settingsMessage).font(.caption) }
         }
         Text(monitor.message).font(.caption).foregroundStyle(Color.white.opacity(0.76)).fixedSize(
           horizontal: false, vertical: true)
@@ -341,6 +456,7 @@ struct Panel: View {
 }
 @main struct VeniceBarApp: App {
   @StateObject var monitor = Monitor()
+  @AppStorage("compact") private var compact = false
   var body: some Scene {
     MenuBarExtra {
       Panel(monitor: monitor)
@@ -348,7 +464,7 @@ struct Panel: View {
       Image(systemName: "sun.horizon.fill")
       if monitor.demo {
         Text("Sample")
-      } else if let s = monitor.summary {
+      } else if !compact, let s = monitor.summary {
         Text(
           s.label + (monitor.message.hasPrefix("Refresh failed") || s.reset <= Date() ? " !" : ""))
       }

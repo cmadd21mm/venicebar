@@ -60,3 +60,36 @@ struct LowBalance {
     return last.balance > threshold && current.balance <= threshold
   }
 }
+
+struct BalancePoint {
+  let time: Date
+  let amount: Double
+  let reset: Date
+}
+struct History {
+  private(set) var points = [BalancePoint]()
+  mutating func record(_ reading: Summary, at now: Date) {
+    guard !reading.expired(at: now), points.last.map({ $0.time < now }) ?? true else { return }
+    points.removeAll { $0.time < now.addingTimeInterval(-7 * 86400) }
+    points.append(BalancePoint(time: now, amount: reading.balance, reset: reading.reset))
+  }
+  var depletion: Date? {
+    guard let last = points.last, last.amount > 0 else { return nil }
+    let samples = points.suffix(31).reversed()
+    var start = last
+    for point in samples {
+      if point.reset != last.reset || point.amount < start.amount
+        || start.time.timeIntervalSince(point.time) > 600
+      {
+        break
+      }
+      start = point
+    }
+    let duration = last.time.timeIntervalSince(start.time)
+    let drop = start.amount - last.amount
+    guard duration >= 600, drop > 0 else { return nil }
+    let seconds = last.amount * duration / drop
+    guard seconds.isFinite, seconds < last.reset.timeIntervalSince(last.time) else { return nil }
+    return last.time.addingTimeInterval(seconds)
+  }
+}
