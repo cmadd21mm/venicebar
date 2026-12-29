@@ -2,7 +2,7 @@
 
 A macOS menu bar reading of the DIEM balance returned by Venice, with the next reset in local time.
 
-![VeniceBar sample with first balance, current balance and reset countdown](preview.png)
+<img src="preview.png" width="400" alt="VeniceBar sample showing the lagoon, DIEM balance and reset countdown">
 
 ## How to read the change
 

@@ -100,69 +100,159 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
   }
 }
+
+private let night = Color(red: 0.115, green: 0.116, blue: 0.205)
+private let peach = Color(red: 1, green: 0.762, blue: 0.545)
+struct Lagoon: View {
+  var body: some View {
+    Canvas { context, size in
+      context.scaleBy(x: size.width / 360, y: size.height / 165)
+      let far = Color(red: 0.48, green: 0.29, blue: 0.40)
+      let water = Color(red: 0.26, green: 0.25, blue: 0.41)
+      func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ color: Color) {
+        context.fill(Path(CGRect(x: x, y: y, width: w, height: h)), with: .color(color))
+      }
+      func disc(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ color: Color) {
+        context.fill(
+          Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)),
+          with: .color(color))
+      }
+      func roof(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ color: Color) {
+        var path = Path()
+        path.move(to: CGPoint(x: x, y: y))
+        path.addLine(to: CGPoint(x: x + w / 2, y: y - h))
+        path.addLine(to: CGPoint(x: x + w, y: y))
+        path.closeSubpath()
+        context.fill(path, with: .color(color))
+      }
+      disc(249, 84, 31, Color(red: 1, green: 0.892, blue: 0.60))
+      for i in 0..<30 {
+        let x = CGFloat(i * 12)
+        let h = CGFloat(7 + (i * 7) % 13)
+        rect(x, 123 - h, 13, h, far)
+        roof(x, 123 - h, 13, 5, far)
+      }
+      // Bell tower and belfry
+      rect(298, 63, 15, 61, night)
+      rect(296, 60, 19, 5, night)
+      rect(297, 49, 17, 12, night)
+      for i in 0..<3 { rect(299 + CGFloat(i * 5), 51, 3, 7, peach) }
+      roof(295, 49, 21, 27, night)
+      rect(305, 19, 1, 7, night)
+      // Domes and the foreground palazzi
+      for (x, y, r) in [(204.0, 105.0, 13.0), (229.0, 99.0, 18.0), (254.0, 106.0, 11.0)] {
+        disc(x, y, r, night)
+        rect(x - r, y, r * 2, 124 - y, night)
+        rect(x - 2, y - r - 6, 4, 9, night)
+        disc(x, y - r - 7, 2, night)
+      }
+      for i in 0..<18 {
+        let x = CGFloat(149 + i * 12)
+        let h = CGFloat(4 + (i * 5) % 11)
+        rect(x, 124 - h, 12, h, night)
+        if i % 3 != 0 { rect(x + 3, 120 - h, 2, 3, peach) }
+      }
+      rect(0, 123, 360, 42, water)
+      for i in 0..<11 {
+        let y = CGFloat(124 + i * 4)
+        rect(CGFloat(236 + (i * 11) % 14), y, CGFloat(24 - i * 2), 1.6, peach.opacity(0.85))
+        rect(CGFloat((i * 79) % 345), y, CGFloat(16 + (i * 7) % 24), 1.4, night.opacity(0.7))
+      }
+      for x in [28.0, 38.0, 72.0, 330.0, 347.0] { rect(x, 111, 2, 27, night) }
+    }.background(
+      LinearGradient(
+        colors: [
+          Color(red: 0.66, green: 0.59, blue: 0.79), Color(red: 0.98, green: 0.64, blue: 0.54),
+          peach,
+        ], startPoint: .top, endPoint: .bottom)
+    ).accessibilityHidden(true)
+  }
+}
 struct Panel: View {
   @ObservedObject var monitor: Monitor
   @State private var key = ""
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      HStack {
-        Label("VeniceBar", systemImage: "sun.horizon.fill").font(.headline)
-        Spacer()
-        Text(monitor.demo ? "SAMPLE" : "DIEM").font(.caption.bold()).foregroundStyle(.secondary)
-      }
-      if let value = monitor.summary {
-        VStack(alignment: .leading, spacing: 10) {
-          Text("Available DIEM").font(.callout).foregroundStyle(.secondary)
-          Text(String(format: "%.4f", value.balance)).font(
-            .system(size: 38, weight: .semibold, design: .rounded)
-          ).monospacedDigit()
-          Divider()
-          LabeledContent("First balance", value: String(format: "%.4f", value.baseline))
-          LabeledContent(
-            "Since first reading", value: value.changeLabel)
-          TimelineView(.periodic(from: .now, by: 1)) { context in
-            LabeledContent("Next reset", value: value.countdown(context.date)).monospacedDigit()
+    VStack(alignment: .leading, spacing: 0) {
+      ZStack(alignment: .topLeading) {
+        Lagoon()
+        VStack(alignment: .leading, spacing: 2) {
+          HStack {
+            Text("VeniceBar").font(.system(size: 20, weight: .semibold, design: .serif))
+            if monitor.demo { Text("SAMPLE").font(.caption.bold()).tracking(1) }
           }
-          Text(value.reset.formatted(date: .abbreviated, time: .shortened) + " local time").font(
-            .caption
-          ).foregroundStyle(.secondary)
-        }.padding(16).background(Color.teal.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
-        Text(
-          "Balance changes include other activity and credits. The baseline resets each epoch or reconnect."
-        ).font(.caption).foregroundStyle(.secondary)
-      }
-      if !monitor.connected && !monitor.demo {
-        Text("Venice DIEM").font(.title2.bold())
-        Text(
-          "Use a dedicated Venice inference key with access to rate limits. The key stays in memory for this session."
-        ).fixedSize(horizontal: false, vertical: true)
-        SecureField("API key", text: $key)
+          if let value = monitor.summary {
+            Text(String(format: "%.4f", value.balance)).font(
+              .system(size: 38, weight: .medium, design: .serif)
+            ).monospacedDigit().lineLimit(1).minimumScaleFactor(0.45).frame(
+              width: 175, alignment: .leading)
+            Text("AVAILABLE DIEM").font(.caption.bold()).tracking(1.3)
+          }
+        }.foregroundStyle(night).padding(.horizontal, 22).padding(.top, 16)
+      }.frame(height: 165)
+      VStack(alignment: .leading, spacing: 16) {
+        if let value = monitor.summary {
+          TimelineView(.periodic(from: .now, by: 1)) { context in
+            HStack {
+              VStack(alignment: .leading, spacing: 5) {
+                Text("Next reset").font(.headline)
+                Text(value.reset.formatted(date: .omitted, time: .shortened) + " local time").font(
+                  .caption
+                ).foregroundStyle(Color.white.opacity(0.76))
+              }
+              Spacer()
+              Text(value.countdown(context.date)).font(
+                .system(size: 24, weight: .medium, design: .monospaced)
+              ).foregroundStyle(peach)
+            }
+          }
+          Divider()
+          HStack {
+            Text("First balance")
+            Spacer()
+            Text(String(format: "%.4f DIEM", value.baseline)).monospacedDigit()
+          }
+          HStack {
+            Text("Since first reading")
+            Spacer()
+            Text(value.changeLabel).monospacedDigit()
+          }
+          Text("Includes other activity and credits. The baseline resets each epoch or reconnect.")
+            .font(.caption).foregroundStyle(Color.white.opacity(0.76))
+        }
+        if !monitor.connected && !monitor.demo {
+          Text("Venice DIEM").font(.title2.bold())
+          Text(
+            "Use a dedicated Venice inference key with access to rate limits. The key stays in memory for this session."
+          ).fixedSize(horizontal: false, vertical: true)
+          SecureField("API key", text: $key)
+          HStack {
+            Button("Try sample") {
+              key = ""
+              monitor.sample()
+            }
+            Spacer()
+            Button("Connect") {
+              monitor.connect(key)
+              key = ""
+            }.buttonStyle(.borderedProminent).disabled(
+              key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          }
+        }
+        Text(monitor.message).font(.caption).foregroundStyle(Color.white.opacity(0.76)).fixedSize(
+          horizontal: false, vertical: true)
+        Divider()
         HStack {
-          Button("Try sample") {
-            key = ""
-            monitor.sample()
+          if monitor.connected { Button("Refresh") { monitor.refresh() }.disabled(monitor.loading) }
+          if monitor.demo || monitor.connected {
+            Button(monitor.demo ? "Exit sample" : "Disconnect") { monitor.disconnect() }
           }
           Spacer()
-          Button("Connect") {
-            monitor.connect(key)
-            key = ""
-          }.buttonStyle(.borderedProminent).disabled(
-            key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          Button("Quit") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
         }
-      }
-      Text(monitor.message).font(.caption).foregroundStyle(.secondary).fixedSize(
-        horizontal: false, vertical: true)
-      Divider()
-      HStack {
-        if monitor.connected { Button("Refresh") { monitor.refresh() }.disabled(monitor.loading) }
-        if monitor.demo || monitor.connected {
-          Button(monitor.demo ? "Exit sample" : "Disconnect") { monitor.disconnect() }
-        }
-        Spacer()
-        Button("Quit") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
-      }
-    }.padding(20).frame(width: 350).tint(.teal)
+      }.padding(22)
+    }.frame(width: 360).background(night).foregroundStyle(Color.white).environment(
+      \.colorScheme, .dark)
   }
 }
 @main struct VeniceBarApp: App {
