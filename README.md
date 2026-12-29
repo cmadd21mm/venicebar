@@ -10,6 +10,12 @@ The first successful reading sets the baseline. Start at 10 DIEM and a later rea
 
 The baseline starts over on reconnect, restart or a new epoch. At the reset the app drops the expired reading and requests a fresh one. An exclamation mark flags an older reading after a failed refresh.
 
+## Low-balance alerts
+
+After connecting, enter a positive DIEM threshold and choose **Enable**. Only then does the app ask macOS for notification permission. The first valid reading establishes the starting side of the threshold. At 7 DIEM, the sequence 10 → 7 → 6 triggers one local notification. A credit to 11 rearms it. A later drop to 7 triggers another. The notification omits the balance.
+
+Only successful readings in the same epoch count. Changes between polls can be missed. A reset starts a new comparison. Disconnecting or quitting disables alerts. On a failed refresh the panel labels the last successful amount and time, even if that reading has expired.
+
 ## Build and launch
 
 Requires macOS 14+ and Xcode command line tools.

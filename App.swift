@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 
 final class NoRedirect: NSObject, URLSessionTaskDelegate {
   func urlSession(
@@ -15,6 +16,46 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
   @Published var message = "Enter a key or explore a sample."
   @Published var loading = false
   @Published var demo = false
+  @Published var alert: LowBalance?
+  @Published var alertStatus = ""
+  @Published var lastGood: Summary?
+  @Published var stale = false
+  @Published var requesting = false
+  func enable(_ threshold: Double) {
+    guard connected, !requesting, threshold.isFinite, threshold > 0 else { return }
+    let id = generation
+    requesting = true
+    Task {
+      defer { if id == generation { requesting = false } }
+      do {
+        let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [
+          .alert, .sound,
+        ])
+        guard id == generation else { return }
+        if granted {
+          alert = LowBalance(threshold: threshold, initial: summary)
+          alertStatus = "Watching for the next drop to or below this level."
+        } else {
+          alertStatus = "Notifications are off in System Settings."
+        }
+      } catch { if id == generation { alertStatus = "Could not enable notifications." } }
+    }
+  }
+  private func notify() {
+    let content = UNMutableNotificationContent()
+    content.title = "VeniceBar"
+    content.body = "DIEM balance reached your low-balance threshold."
+    content.sound = .default
+    let request = UNNotificationRequest(
+      identifier: UUID().uuidString, content: content, trigger: nil)
+    let id = generation
+    Task {
+      guard id == generation, alert != nil else { return }
+      do { try await UNUserNotificationCenter.current().add(request) } catch {
+        if id == generation { alertStatus = "Notification delivery failed. Check System Settings." }
+      }
+    }
+  }
   private var key = ""
   private var resetTask: Task<Void, Never>?
   private func expireReading(_ reading: Summary) {
@@ -23,6 +64,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
       let delay = max(0, reading.reset.timeIntervalSinceNow)
       do { try await Task.sleep(for: .seconds(delay)) } catch { return }
       guard let self, self.summary?.reset == reading.reset else { return }
+      self.stale = true
       self.summary = nil
       self.refresh()
     }
@@ -37,6 +79,11 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
   func disconnect() {
     resetTask?.cancel()
     generation += 1
+    alert = nil
+    alertStatus = ""
+    requesting = false
+    lastGood = nil
+    stale = false
     key = ""
     summary = nil
     updated = nil
@@ -86,16 +133,18 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let result = try reading(data, at: Date(), previous: summary)
         guard id == generation else { return }
         summary = result
+        lastGood = result
+        stale = false
+        if alert?.crossed(result, at: Date()) == true { notify() }
         expireReading(result)
         updated = Date()
         message = "Updated " + Date().formatted(date: .abbreviated, time: .shortened)
       } catch {
         guard id == generation else { return }
+        stale = true
         message = "Refresh failed. Check key, permissions and network."
         if let last = summary, last.expired(at: Date()) { summary = nil }
-        if let updated, summary != nil {
-          message += " Last reading " + updated.formatted(date: .abbreviated, time: .shortened)
-        }
+
       }
     }
   }
@@ -171,6 +220,7 @@ struct Lagoon: View {
 struct Panel: View {
   @ObservedObject var monitor: Monitor
   @State private var key = ""
+  @State private var threshold = "2"
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -186,24 +236,34 @@ struct Panel: View {
               .system(size: 38, weight: .medium, design: .serif)
             ).monospacedDigit().lineLimit(1).minimumScaleFactor(0.45).frame(
               width: 175, alignment: .leading)
-            Text("AVAILABLE DIEM").font(.caption.bold()).tracking(1.3)
+            Text(monitor.stale ? "LAST DIEM" : "AVAILABLE DIEM").font(.caption.bold()).tracking(1.3)
           }
         }.foregroundStyle(night).padding(.horizontal, 22).padding(.top, 16)
       }.frame(height: 165)
       VStack(alignment: .leading, spacing: 16) {
+        if monitor.stale, let last = monitor.lastGood, let time = monitor.updated {
+          VStack(alignment: .leading, spacing: 4) {
+            Text("Last successful reading · " + last.label).font(.headline)
+            Text(
+              time.formatted(date: .abbreviated, time: .standard)
+                + (monitor.summary == nil ? " · expired" : " · stale")
+            ).font(.callout)
+          }.foregroundStyle(peach).accessibilityElement(children: .combine)
+        }
         if let value = monitor.summary {
           TimelineView(.periodic(from: .now, by: 1)) { context in
             HStack {
               VStack(alignment: .leading, spacing: 5) {
                 Text("Next reset").font(.headline)
-                Text(value.reset.formatted(date: .omitted, time: .shortened) + " local time").font(
-                  .caption
-                ).foregroundStyle(Color.white.opacity(0.76))
+                Text(value.reset.formatted(date: .abbreviated, time: .shortened) + " local time")
+                  .font(
+                    .caption
+                  ).foregroundStyle(Color.white.opacity(0.76))
               }
               Spacer()
               Text(value.countdown(context.date)).font(
                 .system(size: 24, weight: .medium, design: .monospaced)
-              ).foregroundStyle(peach)
+              ).foregroundStyle(peach).accessibilityHidden(true)
             }
           }
           Divider()
@@ -219,6 +279,30 @@ struct Panel: View {
           }
           Text("Includes other activity and credits. The baseline resets each epoch or reconnect.")
             .font(.caption).foregroundStyle(Color.white.opacity(0.76))
+        }
+        if monitor.connected || monitor.demo {
+          HStack {
+            Text("Alert at DIEM").font(.callout)
+            TextField("2", text: $threshold).frame(width: 64).disabled(
+              monitor.alert != nil || monitor.requesting || monitor.demo)
+            Spacer()
+            if monitor.alert != nil {
+              Button("Turn off") {
+                monitor.alert = nil
+                monitor.alertStatus = ""
+              }
+            } else {
+              Button("Enable") { if let n = Double(threshold) { monitor.enable(n) } }.disabled(
+                monitor.demo || monitor.requesting
+                  || !(Double(threshold).map { $0.isFinite && $0 > 0 } ?? false))
+            }
+          }
+          Text(
+            monitor.demo
+              ? "Alerts are disabled in the sample."
+              : monitor.alertStatus.isEmpty
+                ? "Optional local notification for this session." : monitor.alertStatus
+          ).font(.caption).fixedSize(horizontal: false, vertical: true)
         }
         if !monitor.connected && !monitor.demo {
           Text("Venice DIEM").font(.title2.bold())

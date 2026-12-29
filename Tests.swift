@@ -22,6 +22,22 @@ import Foundation
     precondition(first.expired(at: first.reset))
     precondition(first.countdown(first.reset.addingTimeInterval(-0.2)) == "00:00:01")
     precondition(first.countdown(first.reset) == "Refresh due")
+    let low = try load(6, 2, first)
+    var alerts = LowBalance(threshold: 7, initial: first)!
+    precondition(alerts.crossed(second, at: now))
+    precondition(!alerts.crossed(low, at: now))
+    precondition(!alerts.crossed(credit, at: now))
+    precondition(!alerts.crossed(second, at: second.reset))
+    precondition(alerts.crossed(second, at: now))
+    let newLow = try load(1, 3)
+    precondition(!alerts.crossed(fresh, at: first.reset))
+    precondition(alerts.crossed(newLow, at: first.reset))
+    var reset = LowBalance(threshold: 7, initial: first)!
+    precondition(!reset.crossed(newLow, at: first.reset))
+    precondition(LowBalance(threshold: 0, initial: first) == nil)
+    var reconnect = LowBalance(threshold: 7, initial: nil)!
+    precondition(!reconnect.crossed(second, at: now))
+    print("Single crossing, credit, expiry, new epoch and reconnect passed.")
     print("Balance deltas, reset boundaries, denied access and invalid readings passed.")
   }
 }

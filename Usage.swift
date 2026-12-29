@@ -44,3 +44,19 @@ func reading(_ data: Data, at now: Date, previous: Summary?) throws -> Summary {
   let baseline = previous.flatMap { $0.reset == reset ? $0.baseline : nil } ?? amount
   return Summary(balance: amount, reset: reset, baseline: baseline)
 }
+
+struct LowBalance {
+  let threshold: Double
+  private var previous: Summary?
+  init?(threshold: Double, initial: Summary?) {
+    guard threshold.isFinite, threshold > 0 else { return nil }
+    self.threshold = threshold
+    self.previous = initial
+  }
+  mutating func crossed(_ current: Summary, at now: Date) -> Bool {
+    guard !current.expired(at: now) else { return false }
+    defer { previous = current }
+    guard let last = previous, last.reset == current.reset else { return false }
+    return last.balance > threshold && current.balance <= threshold
+  }
+}
